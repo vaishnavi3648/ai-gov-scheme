@@ -1,0 +1,75 @@
+version: '3.9'
+
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    container_name: govscheme_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: govscheme
+      POSTGRES_USER: govscheme
+      POSTGRES_PASSWORD: govscheme_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U govscheme"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis (caching)
+  redis:
+    image: redis:7-alpine
+    container_name: govscheme_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+
+  # FastAPI Backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: govscheme_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://govscheme:govscheme_pass@db:5432/govscheme
+      - ASYNC_DATABASE_URL=postgresql+asyncpg://govscheme:govscheme_pass@db:5432/govscheme
+      - REDIS_URL=redis://redis:6379
+      - SECRET_KEY=local-dev-secret-key-change-in-production
+      - APP_ENV=development
+      - DEBUG=true
+      - FRONTEND_URL=http://localhost:3000
+      - CORS_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - uploads_data:/app/uploads
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # Next.js Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: govscheme_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres_data:
+  uploads_data:
